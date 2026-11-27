@@ -109,5 +109,5 @@ docs/*                     本目錄
 - 沒有 IMAP／POP3（上游架構決定）。
 - 全文搜尋仍是 SQL `LIKE`，未用 FTS5；信箱很大時會變慢。
 - 匯出時，**沒有 `raw_key` 的舊郵件會被重建**，重建版不含原始 DKIM 簽章。
-- `spam_score` 是整數欄位（0–100 存放），實際分數為 0–1。
+- `spam_score` 是 REAL 欄位，存 0–1 的分數（小數兩位）。
 - Cloudflare Email Sending 仍為公測；`EMAIL_PROVIDER=ses` 是主要的避險路徑。

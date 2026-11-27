@@ -2,7 +2,7 @@
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
 
-import { sqliteTable, text, integer } from "drizzle-orm/sqlite-core";
+import { sqliteTable, text, integer, real } from "drizzle-orm/sqlite-core";
 
 export const folders = sqliteTable("folders", {
 	id: text("id").primaryKey(),
@@ -34,7 +34,8 @@ export const emails = sqliteTable("emails", {
 	// stay faithful to the sender's Date header.
 	raw_key: text("raw_key"),
 	received_at: text("received_at"),
-	spam_score: integer("spam_score"),
+	// REAL, not INTEGER: the score is 0–1 and rounding it would lose signal.
+	spam_score: real("spam_score"),
 	auth_result: text("auth_result"),
 	spam_reasons: text("spam_reasons"),
 });
