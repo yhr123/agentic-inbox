@@ -12,6 +12,15 @@ An **AI-powered Email Agent** can read your inbox, search conversations, and dra
 
 Read the blog post to learn more about Cloudflare Email Service and how to use it with the Agents SDK, MCP, and from the Wrangler CLI: [Email for Agents](https://blog.cloudflare.com/email-for-agents/).
 
+> **This repository is a maintained fork.** It adds inbound spam triage, an
+> RFC822 archive, mbox export, a pluggable sending backend (Cloudflare **or**
+> AWS SES) and large-attachment offloading. See [docs/PROJECT.md](docs/PROJECT.md)
+> for what changed and why, and [docs/SYNC-UPSTREAM.md](docs/SYNC-UPSTREAM.md)
+> for how to merge upstream releases without redoing the work.
+>
+> The Deploy button above points at this fork, so a click deploys the fork with
+> all additions included.
+
 ## How to setup
 
 **Important**: Clicking the 'Deploy to Cloudflare' button is only one part of the setup. You must follow the **After deploying** steps as well. For a full step-by-step guide with screenshots, refer to this comment: 
@@ -21,12 +30,17 @@ https://github.com/cloudflare/agentic-inbox/issues/4#issuecomment-4269118513
 
 1. Deploy to Cloudflare. The deploy flow will automatically provision R2, Durable Objects, and Workers AI. You'll be prompted for **DOMAINS**, which is the domain (yourdomain.com) you want to receive emails for (email@yourdomain.com).
 
-     [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/cloudflare/agentic-inbox)
+     [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/yhr123/agentic-inbox)
 
 2. **Configure Cloudflare Access** -- Enable [one-click Cloudflare Access](https://developers.cloudflare.com/changelog/post/2025-10-03-one-click-access-for-workers/) on your Worker under Settings > Domains & Routes. The modal will show your `POLICY_AUD` and `TEAM_DOMAIN` values. `TEAM_DOMAIN` can be either your Access team URL or the full `.../cdn-cgi/access/certs` URL. **You must set these as secrets for your Worker.**
 3. **Set up Email Routing** -- In the Cloudflare dashboard, go to your domain > Email Routing and create a catch-all rule that forwards to this Worker
 4. **Enable Email Service** -- The worker needs the `send_email` binding to send outbound emails. See [Email Service docs](https://developers.cloudflare.com/email-routing/email-workers/send-email-workers/)
 5. **Create a mailbox** -- Visit your deployed app and create a mailbox for any address on your domain (e.g. `hello@example.com`)
+6. **Optional: review the fork's switches** -- `SPAM_THRESHOLD` (default `0.5`),
+   `SPAM_ACTION` (`folder` or `inbox`), `RAW_ARCHIVE` (`true`), `EMAIL_PROVIDER`
+   (`cloudflare` or `ses`) and `PUBLIC_BASE_URL` are plain vars; see
+   [docs/OPERATIONS.md](docs/OPERATIONS.md) for the SES credentials, the mbox
+   export endpoint and the backup routine.
 
 ### Troubleshooting Access
 
