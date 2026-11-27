@@ -72,7 +72,7 @@ workers/lib/ses.ts         SES v2 SendEmail + SigV4（端點可覆寫）
 workers/lib/outbound.ts    大附件外置 + HMAC 簽名下載
 workers/lib/settings.ts    信箱設定讀寫 + 寄件人白名單
 workers/routes/local.ts    /export 與 /public/outbound 路由
-tests/unit/*.test.ts       34 個單元測試
+tests/unit/*.test.ts       41 個測試（含 receiveEmail 整合測試）
 vitest.config.ts           獨立於 vite.config.ts（避免 Cloudflare 外掛）
 docs/*                     本目錄
 ```
@@ -90,6 +90,7 @@ docs/*                     本目錄
 | `shared/folders.ts` | Spam 進入 `SYSTEM_FOLDER_IDS` 與工具描述 | 否 |
 | `app/...`（3 個檔） | 側邊欄、空狀態、Not spam 按鈕 | 否 |
 | `wrangler.jsonc` / `package.json` / `README.md` | 變數、依賴、部署按鈕 | 否 |
+| `vite.config.ts` | `LOCAL_BINDINGS=1` 時關閉遠端綁定代理 | 低 |
 
 `[SEAM]` 的意思是：**衝突幾乎一定出現在這裡**，同步時先看這幾個 commit。
 

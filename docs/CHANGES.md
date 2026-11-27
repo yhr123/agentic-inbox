@@ -82,6 +82,9 @@ Cloudflare 公測政策變動、或帳號在免費方案（只能寄給已驗證
 4. 兩條路都支援附件、`In-Reply-To`／`References`（SES 走 `buildMimeMessage`）。
 
 **相容性**：`sendEmail(binding, params)` 保留原簽名，只是不再是唯一出口。
+**本地開發**：Miniflare 的 `send_email` 實作把郵件寫到暫存檔後回傳 `undefined`，
+所以 `sendEmail()` 對 `undefined` 容錯（視為成功、messageId 為空字串），否則本地
+每次寄信都會被記錄成失敗。
 
 **SES 呼叫**：`POST /v2/email/outbound-emails`，body 為
 `{ FromEmailAddress, Destination:{To/Cc/BccAddresses}, Content:{Raw:{Data:<base64 MIME>}}, ConfigurationSetName? }`，
@@ -116,6 +119,13 @@ Cloudflare 公測政策變動、或帳號在免費方案（只能寄給已驗證
 `received_at` 保存真實到達時間。索引 `(folder_id, received_at DESC)` 供匯出排序。
 
 ---
+
+## 6.5 本地綁定模式（`vite.config.ts`）
+
+`@cloudflare/vite-plugin` 預設會開一個 **remote bindings proxy**，需要 `wrangler
+login`。在沒有憑證的機器上（CI、臨時伺服器）`npm run dev` 會直接失敗。
+新增 `LOCAL_BINDINGS=1` 開關，把 `remoteBindings` 設為 `false`，改用 Miniflare
+本地模擬。代價是 Workers AI 綁定在本地不可用（部署後不受影響）。
 
 ## 7. UI 小改
 

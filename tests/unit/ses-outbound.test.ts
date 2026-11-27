@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { MailboxConfig } from "../../workers/lib/config";
+import { sendEmail } from "../../workers/email-sender";
 import { buildSesRequestBody, sendRawViaSes } from "../../workers/lib/ses";
 import {
 	base64Size,
@@ -199,5 +200,45 @@ describe("externalizeAttachments", () => {
 		expect(result.links[0].url).toContain("https://mail.example.com/api/v1/public/outbound/");
 		expect(result.links[0].url).toContain("sig=");
 		expect(store.size).toBe(1);
+	});
+});
+
+describe("cloudflare sendEmail binding", () => {
+	it("treats a binding that returns nothing as a success (local Miniflare)", async () => {
+		const binding = { send: async () => undefined } as unknown as Parameters<
+			typeof sendEmail
+		>[0];
+		const result = await sendEmail(binding, {
+			to: "you@example.org",
+			from: "me@example.com",
+			subject: "hi",
+			text: "hello",
+		});
+		expect(result.messageId).toBe("");
+	});
+
+	it("passes threading headers and attachments through to the binding", async () => {
+		let captured: Record<string, unknown> | undefined;
+		const binding = {
+			send: async (message: Record<string, unknown>) => {
+				captured = message;
+				return { messageId: "cf-1" };
+			},
+		} as unknown as Parameters<typeof sendEmail>[0];
+
+		const result = await sendEmail(binding, {
+			to: "you@example.org",
+			from: { email: "me@example.com", name: "Me" },
+			subject: "re: hi",
+			html: "<p>hello</p>",
+			headers: { "In-Reply-To": "<parent@example.org>" },
+			attachments: [
+				{ filename: "a.txt", type: "text/plain", content: "aGk=" },
+			],
+		});
+
+		expect(result.messageId).toBe("cf-1");
+		expect(captured?.headers).toEqual({ "In-Reply-To": "<parent@example.org>" });
+		expect((captured?.attachments as unknown[]).length).toBe(1);
 	});
 });

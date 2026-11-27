@@ -4,7 +4,7 @@
 
 ```bash
 npm ci
-npm test            # 34 個單元測試，約 1.2 秒
+npm test            # 41 個測試，約 1.4 秒
 npm run typecheck   # wrangler types + react-router typegen + tsc
 npm run build       # 需要 >1.5 GB 記憶體
 ```
@@ -18,7 +18,8 @@ npm run build       # 需要 >1.5 GB 記憶體
 |---|---|---|
 | `lib/spam.ts` | 認證結果解析、加權、閾值、白名單、`SPAM_ACTION=inbox` | 12 |
 | `lib/mime.ts` + `lib/mbox.ts` | 標頭、RFC 2047 編碼、multipart 結構、CRLF、不洩漏 Bcc、base64 往返、mboxrd 轉義 | 11 |
-| `lib/ses.ts` + `lib/outbound.ts` | v2 請求格式、SigV4 標頭、端點覆寫、錯誤傳遞、簽名驗證與過期、附件外置門檻 | 11 |
+| `lib/ses.ts` + `lib/outbound.ts` | v2 請求格式、SigV4 標頭、端點覆寫、錯誤傳遞、簽名驗證與過期、附件外置門檻、binding 回傳 undefined | 13 |
+| `receiveEmail()`（`tests/unit/receive-email.test.ts`） | 以假 R2／DO／Agent 驅動完整收信路徑：歸檔位元組、`Date` 保真、spam 分流、白名單、信箱不存在、`RAW_ARCHIVE=false` | 5 |
 
 ### 幾個測試背後的「文件依據」
 
@@ -84,7 +85,31 @@ OOM killer 終止，因此建置驗證請在 CI（GitHub Actions，7 GB）或本
    ```
    寄一封信，在 SES 主控台的 *Sending statistics* 應看到對應的嘗試。
 
-## 五、用模擬器測 SES（不需要真的 AWS 帳號）
+## 五、實測紀錄（2026-11-27）
+
+在 `de.to3.co` 上以 `node:22-bookworm` 容器（未在 host 安裝任何東西）完成：
+
+| 項目 | 結果 |
+|---|---|
+| `npm ci` | 成功 |
+| `npm run build` | **成功**，產物 7.3 MB（`build/client` + `build/server`） |
+| `LOCAL_BINDINGS=1 npm run dev` | 5173 啟動，`/api/v1/config` 200 |
+| `GET /api/v1/config` | 200，含 `features.spamFilter/rawArchive/provider` |
+| `POST /api/v1/mailboxes` | 201 |
+| `GET /api/v1/mailboxes/:id/export` | 200，`content-type: application/mbox`，空信箱 0 bytes |
+| 錯簽章的 `/api/v1/public/outbound/...` | 403 |
+| `/emails/:id/not-spam` 對不存在郵件 | 404 |
+| `POST /api/v1/mailboxes/:id/emails` | 202，Miniflare 本地 binding 寫出郵件、無錯誤日誌 |
+| 資料夾列表 | 含 `spam` |
+
+兩個由此暴露並已修正的問題：
+
+1. **本地 `send_email` binding 不回傳值**，原本 `result.messageId` 會拋 `TypeError`，
+   被當成「寄信失敗」。已改為容忍 `undefined`（正式環境仍會回 messageId）。
+2. **`vite dev` 預設開遠端綁定代理**，沒有 wrangler 登入就啟動失敗。已加
+   `LOCAL_BINDINGS=1` 開關（`vite.config.ts`），強制 Miniflare 本地模擬。
+
+## 六、用模擬器測 SES（不需要真的 AWS 帳號）
 
 程式已把端點參數化（`SES_ENDPOINT`），所以任何「會回 200 + JSON」的服務都能測。
 

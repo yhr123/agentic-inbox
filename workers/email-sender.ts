@@ -83,8 +83,13 @@ export async function sendEmail(
 		}));
 	}
 
-	const result = await binding.send(message as never);
-	return { messageId: result.messageId };
+	// Miniflare's local `send_email` implementation writes the message to disk and
+	// returns nothing, so `result` can be undefined. Production returns a
+	// messageId; treat the local case as success instead of throwing.
+	const result = (await binding.send(message as never)) as
+		| { messageId?: string }
+		| undefined;
+	return { messageId: result?.messageId ?? "" };
 }
 
 async function sendWithSes(cfg: MailboxConfig, params: SendEmailParams): Promise<SendResult> {
