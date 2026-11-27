@@ -1,0 +1,85 @@
+name: sync-upstream
+
+# Weekly: merge cloudflare/agentic-inbox into a branch and open a PR.
+# Green CI on that PR means the merge is safe; red means a human (or an agent)
+# has to resolve the conflicts described in docs/SYNC-UPSTREAM.md.
+on:
+  schedule:
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Configure git
+        run: |
+          git config user.name "sync-bot"
+          git config user.email "sync-bot@users.noreply.github.com"
+
+      - name: Fetch upstream
+        run: |
+          git remote add upstream https://github.com/cloudflare/agentic-inbox.git || true
+          git fetch upstream main
+
+      - name: Show what changed in the files we touch
+        run: |
+          git log --oneline HEAD..upstream/main -- \
+            workers/index.ts workers/email-sender.ts \
+            workers/durableObject/index.ts shared/folders.ts || true
+
+      - name: Merge upstream
+        run: |
+          git checkout -B chore/sync-upstream
+          git merge --no-edit upstream/main
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Verify the merge
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+
+      - name: Open or update the sync PR
+        if: success()
+        uses: peter-evans/create-pull-request@v6
+        with:
+          branch: chore/sync-upstream
+          base: main
+          title: "chore: sync upstream"
+          commit-message: "chore: sync upstream main"
+          body: |
+            Automated merge of `cloudflare/agentic-inbox@main`.
+
+            CI passing on this PR means the merge is clean. If the merge itself
+            conflicted, this workflow fails before reaching this step — resolve
+            locally following docs/SYNC-UPSTREAM.md.
+          delete-branch: false
+
+      - name: Report a conflict
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh issue create \
+            --title "Upstream sync needs manual resolution ($(date -u +%F))" \
+            --body "The weekly \`sync-upstream\` run failed. Most likely a merge conflict in \`workers/index.ts\`, \`workers/email-sender.ts\` or \`shared/folders.ts\`.
+
+          Follow docs/SYNC-UPSTREAM.md, resolve locally, then close this issue.
+
+          Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" \
+            || true
