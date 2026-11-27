@@ -87,6 +87,12 @@ interface EmailData {
 	thread_id?: string | null;
 	message_id?: string | null;
 	raw_headers?: string | null;
+	// [LOCAL] archival + provenance
+	raw_key?: string | null;
+	received_at?: string | null;
+	spam_score?: number | null;
+	auth_result?: string | null;
+	spam_reasons?: string | null;
 }
 
 interface AttachmentData {
@@ -816,6 +822,52 @@ export class MailboxDO extends DurableObject<Env> {
 		return null;
 	}
 
+	// ── Export (mbox) ──────────────────────────────────────
+
+	/**
+	 * [LOCAL] Page through every message in a folder oldest-first, with the
+	 * fields needed to rebuild an RFC822 document when `raw_key` is absent
+	 * (messages received before archival was enabled).
+	 */
+	async listEmailsForExport(
+		folder: string | undefined,
+		limit: number,
+		offset: number,
+	) {
+		const columns = `id, folder_id, subject, sender, recipient, cc, bcc, date,
+			received_at, body, in_reply_to, email_references, thread_id, message_id,
+			raw_headers, raw_key`;
+
+		const rows = folder
+			? [
+					...this.ctx.storage.sql.exec(
+						`SELECT ${columns} FROM emails WHERE folder_id = ?1
+						 ORDER BY COALESCE(received_at, date) ASC LIMIT ?2 OFFSET ?3`,
+						folder,
+						limit,
+						offset,
+					),
+				]
+			: [
+					...this.ctx.storage.sql.exec(
+						`SELECT ${columns} FROM emails
+						 ORDER BY COALESCE(received_at, date) ASC LIMIT ?1 OFFSET ?2`,
+						limit,
+						offset,
+					),
+				];
+
+		return rows as Array<Record<string, unknown>>;
+	}
+
+	/** [LOCAL] Total number of messages in a folder, for export progress. */
+	async countEmailsForExport(folder?: string): Promise<number> {
+		const row = folder
+			? [...this.ctx.storage.sql.exec(`SELECT COUNT(*) AS cnt FROM emails WHERE folder_id = ?1`, folder)][0]
+			: [...this.ctx.storage.sql.exec(`SELECT COUNT(*) AS cnt FROM emails`)][0];
+		return Number((row as { cnt?: number } | undefined)?.cnt ?? 0);
+	}
+
 	// ── Email creation (Drizzle) ───────────────────────────────────
 
 	async createEmail(
@@ -862,6 +914,12 @@ export class MailboxDO extends DurableObject<Env> {
 				thread_id: email.thread_id ?? null,
 				message_id: email.message_id ?? null,
 				raw_headers: email.raw_headers ?? null,
+				// [LOCAL]
+				raw_key: email.raw_key ?? null,
+				received_at: email.received_at ?? null,
+				spam_score: email.spam_score ?? null,
+				auth_result: email.auth_result ?? null,
+				spam_reasons: email.spam_reasons ?? null,
 			})
 			.run();
 

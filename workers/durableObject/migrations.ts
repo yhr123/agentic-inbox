@@ -158,6 +158,22 @@ export const mailboxMigrations: Migration[] = [
         `),
 	},
 	{
+		// [LOCAL] Migration 9 — archival, date fidelity and spam metadata.
+		// Not wrapped in txn(): the DO runtime rejects SQL-level transactions and
+		// these statements are idempotent enough to run outside one.
+		name: "9_add_archival_and_spam_metadata",
+		sql: `
+            ALTER TABLE emails ADD COLUMN raw_key TEXT;
+            ALTER TABLE emails ADD COLUMN received_at TEXT;
+            ALTER TABLE emails ADD COLUMN spam_score REAL;
+            ALTER TABLE emails ADD COLUMN auth_result TEXT;
+            ALTER TABLE emails ADD COLUMN spam_reasons TEXT;
+
+            CREATE INDEX IF NOT EXISTS idx_emails_folder_received
+                ON emails(folder_id, received_at DESC);
+        `,
+	},
+	{
 		// No txn() wrapper: Cloudflare's DO runtime requires state.storage.transactionSync()
 		// instead of SQL-level BEGIN TRANSACTION. These are idempotent CREATE INDEX IF NOT EXISTS
 		// statements so they're safe to run without a transaction.

@@ -6,7 +6,12 @@ import { type Context, Hono } from "hono";
 import { cors } from "hono/cors";
 import PostalMime from "postal-mime";
 import { z } from "zod";
-import { sendEmail } from "./email-sender";
+import { sendVia } from "./email-sender";
+// [LOCAL] additions
+import { mailboxConfig } from "./lib/config";
+import { classifyInbound, domainOf, formatAuth } from "./lib/spam";
+import { allowlistSender, readMailboxSettings } from "./lib/settings";
+import { handleExport, handlePublicOutbound } from "./routes/local";
 import { storeAttachments, type StoredAttachment } from "./lib/attachments";
 import {
 	validateSender,
@@ -50,6 +55,16 @@ function slugify(text: string) { // can return "" for non-alphanumeric input
 		.replace(/--+/g, "-").replace(/^-+/, "").replace(/-+$/, "");
 }
 
+/** [LOCAL] Case-insensitive lookup of the last matching header value. */
+function headerValue(
+	headers: Array<{ key: string; value: string }> | undefined,
+	name: string,
+): string | null {
+	if (!headers) return null;
+	const match = headers.filter((h) => h.key.toLowerCase() === name).pop();
+	return match?.value ?? null;
+}
+
 function intQuery(c: AppContext, key: string): number | undefined {
 	const v = c.req.query(key);
 	if (!v) return undefined;
@@ -89,7 +104,17 @@ app.get("/api/v1/config", (c) => {
 	const domainsRaw = c.env.DOMAINS || "";
 	const domains = domainsRaw.split(",").map((d) => d.trim()).filter(Boolean);
 	const emailAddresses = c.env.EMAIL_ADDRESSES ?? [];
-	return c.json({ domains, emailAddresses });
+	// [LOCAL] surface feature switches so the UI can hide what is disabled
+	const cfg = mailboxConfig(c.env);
+	return c.json({
+		domains,
+		emailAddresses,
+		features: {
+			spamFilter: cfg.spamAction === "folder",
+			rawArchive: cfg.rawArchive,
+			provider: cfg.provider,
+		},
+	});
 });
 
 // -- Mailboxes ------------------------------------------------------
@@ -202,9 +227,11 @@ app.post("/api/v1/mailboxes/:mailboxId/emails", async (c: AppContext) => {
 	}, attachmentData);
 
 	c.executionCtx.waitUntil(
-		sendEmail(c.env.EMAIL, {
+		sendVia(c.env, {
 			to, cc, bcc, from, subject, html, text,
-			attachments: attachments?.map((att) => ({ content: att.content, filename: att.filename, type: att.type, disposition: att.disposition || "attachment", contentId: att.contentId })),
+			attachments: attachments?.map((att) => ({ content: att.content, filename: att.filename, type: att.type, disposition: att.disposition, contentId: att.contentId })),
+			messageId,
+			origin: new URL(c.req.url).origin,
 			...(in_reply_to ? { headers: buildThreadingHeaders(in_reply_to, references || []) } : {}),
 		}).catch((e) => console.error("Deferred email delivery failed:", (e as Error).message)),
 	);
@@ -251,7 +278,22 @@ app.delete("/api/v1/mailboxes/:mailboxId/emails/:id", async (c: AppContext) => {
 
 app.post("/api/v1/mailboxes/:mailboxId/emails/:id/move", async (c: AppContext) => {
 	const { folderId } = (await c.req.json()) as { folderId: string };
-	const success = await c.var.mailboxStub.moveEmail(c.req.param("id")!, folderId);
+	const id = c.req.param("id")!;
+	// [LOCAL] Leaving Spam for Inbox is a ham signal: remember the sender.
+	const before =
+		folderId === Folders.INBOX ? await c.var.mailboxStub.getEmail(id) : null;
+	const success = await c.var.mailboxStub.moveEmail(id, folderId);
+	if (
+		success &&
+		before &&
+		(before as { folder_id?: string }).folder_id === Folders.SPAM
+	) {
+		await allowlistSender(
+			c.env.BUCKET,
+			decodeURIComponent(c.req.param("mailboxId")!),
+			String((before as { sender?: string | null }).sender ?? ""),
+		);
+	}
 	return success ? c.json({ status: "moved" }) : c.json({ error: "Folder not found" }, 400);
 });
 
@@ -270,6 +312,31 @@ app.post("/api/v1/mailboxes/:mailboxId/threads/:threadId/read", async (c: AppCon
 
 app.post("/api/v1/mailboxes/:mailboxId/emails/:id/reply", handleReplyEmail);
 app.post("/api/v1/mailboxes/:mailboxId/emails/:id/forward", handleForwardEmail);
+
+// -- [LOCAL] Export, spam feedback, signed downloads -----------------
+
+app.get("/api/v1/mailboxes/:mailboxId/export", handleExport);
+
+app.post("/api/v1/mailboxes/:mailboxId/emails/:id/not-spam", async (c: AppContext) => {
+	const id = c.req.param("id")!;
+	const mailboxId = decodeURIComponent(c.req.param("mailboxId")!);
+	const email = await c.var.mailboxStub.getEmail(id);
+	if (!email) return c.json({ error: "Email not found" }, 404);
+
+	const moved = await c.var.mailboxStub.moveEmail(id, Folders.INBOX);
+	if (!moved) return c.json({ error: "Folder not found" }, 400);
+
+	// Remember the sender so the same address keeps landing in the inbox.
+	const allowlist = await allowlistSender(
+		c.env.BUCKET,
+		mailboxId,
+		String((email as { sender?: string | null }).sender ?? ""),
+	);
+	return c.json({ status: "moved", spamAllowlist: allowlist });
+});
+
+// Public (signed URL) download for attachments that were too large to email.
+app.get("/api/v1/public/outbound/:key{.+}", handlePublicOutbound);
 
 // -- Folders --------------------------------------------------------
 
@@ -368,6 +435,52 @@ async function receiveEmail(event: { raw: ReadableStream; rawSize: number }, env
 
 	const stub = env.MAILBOX.get(env.MAILBOX.idFromName(mailboxId));
 
+	// ── [LOCAL] Triage, archival and date fidelity ──
+	const cfg = mailboxConfig(env);
+	const settings = await readMailboxSettings(env.BUCKET, mailboxId);
+	const authHeader = headerValue(parsedEmail.headers, "authentication-results");
+	const verdict = classifyInbound(
+		{
+			fromAddress: parsedEmail.from?.address,
+			fromDomain: domainOf(parsedEmail.from?.address),
+			recipientAddresses: allRecipients,
+			subject: parsedEmail.subject,
+			hasHtml: Boolean(parsedEmail.html),
+			hasText: Boolean(parsedEmail.text),
+			htmlLength: parsedEmail.html?.length ?? 0,
+			linkCount: (parsedEmail.html?.match(/<a\s/gi) ?? []).length,
+			hasDateHeader: Boolean(parsedEmail.date),
+			replyToAddress:
+				(parsedEmail as unknown as { replyTo?: Array<{ address?: string }> })
+					.replyTo?.[0]?.address ?? null,
+			authenticationResults: authHeader,
+			receivedSpf: headerValue(parsedEmail.headers, "received-spf"),
+		},
+		{
+			threshold: cfg.spamThreshold,
+			action: cfg.spamAction,
+			allowlist: settings.spamAllowlist ?? [],
+		},
+	);
+
+	const receivedAt = new Date().toISOString();
+	// Keep the sender's Date header when it parses; arrival time is only a fallback.
+	const parsedDate = parsedEmail.date ? new Date(parsedEmail.date) : null;
+	const sentDate =
+		parsedDate && !Number.isNaN(parsedDate.getTime())
+			? parsedDate.toISOString()
+			: receivedAt;
+
+	// Untouched RFC822 source → R2. This is the only copy that keeps the
+	// original DKIM signature, so it is what makes the mailbox portable.
+	let rawKey: string | null = null;
+	if (cfg.rawArchive) {
+		rawKey = `raw/${mailboxId}/${messageId}.eml`;
+		await env.BUCKET.put(rawKey, rawEmail, {
+			httpMetadata: { contentType: "message/rfc822" },
+		});
+	}
+
 	const attachmentData: StoredAttachment[] = [];
 	if (parsedEmail.attachments) {
 		for (const att of parsedEmail.attachments) {
@@ -392,11 +505,13 @@ async function receiveEmail(event: { raw: ReadableStream; rawSize: number }, env
 
 	const originalMessageId = parsedEmail.messageId ? extractMsgId(parsedEmail.messageId) : null;
 
-	await stub.createEmail(Folders.INBOX, {
+	await stub.createEmail(verdict.folder, {
 		id: messageId, subject: parsedEmail.subject || "",
 		sender: (parsedEmail.from?.address || "").toLowerCase(), recipient: allRecipients.join(", "),
 		cc: ccRecipients.join(", ") || null, bcc: bccRecipients.join(", ") || null,
-		date: new Date().toISOString(), // uses receive time, not the email's Date header
+		date: sentDate, received_at: receivedAt, raw_key: rawKey,
+		spam_score: verdict.score, auth_result: formatAuth(verdict.auth),
+		spam_reasons: verdict.reasons.length > 0 ? verdict.reasons.join(",") : null,
 		body: parsedEmail.html || parsedEmail.text || "",
 		in_reply_to: inReplyTo, email_references: emailReferences.length > 0 ? JSON.stringify(emailReferences) : null,
 		thread_id: threadId, message_id: originalMessageId, raw_headers: JSON.stringify(parsedEmail.headers),

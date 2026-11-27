@@ -12,6 +12,7 @@ import {
 	FileIcon,
 	PaperPlaneTiltIcon,
 	PencilSimpleIcon,
+	ShieldWarningIcon,
 	StarIcon,
 	TrashIcon,
 	TrayIcon,
@@ -71,6 +72,14 @@ const FOLDER_EMPTY_STATES: Record<
 		title: "Archive is empty",
 		description:
 			"Move emails here to keep your inbox clean without deleting them.",
+	},
+	[Folders.SPAM]: {
+		icon: (
+			<ShieldWarningIcon size={48} weight="thin" className="text-kumo-subtle" />
+		),
+		title: "No spam",
+		description:
+			"Messages that fail authentication checks are filed here. Moving one back to the inbox also adds the sender to the allowlist.",
 	},
 	[Folders.TRASH]: {
 		icon: <TrashIcon size={48} weight="thin" className="text-kumo-subtle" />,

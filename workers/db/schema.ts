@@ -29,6 +29,14 @@ export const emails = sqliteTable("emails", {
 	thread_id: text("thread_id"),
 	message_id: text("message_id"),
 	raw_headers: text("raw_headers"),
+	// [LOCAL] Archival + provenance columns. `raw_key` points at the untouched
+	// RFC822 source in R2, `received_at` keeps the MX timestamp so `date` can
+	// stay faithful to the sender's Date header.
+	raw_key: text("raw_key"),
+	received_at: text("received_at"),
+	spam_score: integer("spam_score"),
+	auth_result: text("auth_result"),
+	spam_reasons: text("spam_reasons"),
 });
 
 export const attachments = sqliteTable("attachments", {

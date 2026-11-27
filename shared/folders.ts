@@ -27,6 +27,8 @@ export type FolderId = (typeof Folders)[keyof typeof Folders];
  */
 export const SYSTEM_FOLDER_IDS: readonly FolderId[] = [
 	Folders.INBOX,
+	// [LOCAL] Spam is a first-class folder now that inbound triage files into it.
+	Folders.SPAM,
 	Folders.SENT,
 	Folders.DRAFT,
 	Folders.ARCHIVE,
@@ -48,11 +50,11 @@ export const FOLDER_DISPLAY_NAMES: Record<string, string> = {
 
 /** Formatted string for tool parameter descriptions (agent + MCP). */
 export const FOLDER_TOOL_DESCRIPTION =
-	"Folder to list: inbox, sent, draft, archive, trash";
+	"Folder to list: inbox, spam, sent, draft, archive, trash";
 
 /** Formatted string for move-email tool descriptions. */
 export const MOVE_FOLDER_TOOL_DESCRIPTION =
-	"Target folder: inbox, sent, draft, archive, trash";
+	"Target folder: inbox, spam, sent, draft, archive, trash";
 
 /**
  * Look up a display name for a folder ID, falling back to the raw ID

@@ -15,10 +15,12 @@ import {
 	FolderSimpleIcon,
 	PaperPlaneTiltIcon,
 	PencilSimpleIcon,
+	ShieldCheckIcon,
 	StarIcon,
 	TrashIcon,
 	XIcon,
 } from "@phosphor-icons/react";
+import { Folders } from "shared/folders";
 import type { Folder, Email } from "~/types";
 
 interface EmailPanelToolbarProps {
@@ -93,6 +95,16 @@ export default function EmailPanelToolbar({
 				</>
 			) : (
 				<>
+					{email.folder_id === Folders.SPAM && (
+						<Button
+							variant="secondary"
+							size="sm"
+							icon={<ShieldCheckIcon size={16} />}
+							onClick={() => onMove(Folders.INBOX)}
+						>
+							Not spam
+						</Button>
+					)}
 					<Tooltip content="Reply" side="bottom" asChild>
 						<Button
 							variant="ghost"
